@@ -8,6 +8,8 @@ __pycache__/
 # 맥 OS에서만 생성 및 사용되는 파일
 .DS_Store
 
+cage-env
+
 .unitree_token
 .bms_state.json
 .qr_encryption_key
