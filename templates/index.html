@@ -281,6 +281,29 @@
                     </div>
                 </div>
 
+                <!-- 🧭 자율주행 (광류) -->
+                <div class="control-section">
+                    <h3>🧭 자율주행 (광류)</h3>
+                    <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:10px;">
+                        <label for="ap-base-speed" style="min-width:90px;">Base Speed</label>
+                        <input type="number" id="ap-base-speed" step="0.01" value="0.12" style="width:100px;">
+                        <label for="ap-yaw-kp" style="min-width:70px;">Yaw Kp</label>
+                        <input type="number" id="ap-yaw-kp" step="0.1" value="1.0" style="width:100px;">
+                    </div>
+                    <div class="action-buttons">
+                        <button class="action-btn btn btn-success" onclick="startAutopilot()">START</button>
+                        <button class="action-btn btn btn-danger" onclick="stopAutopilot()">STOP</button>
+                        <button class="action-btn btn btn-info" onclick="checkAutopilotStatus()">STATUS</button>
+                    </div>
+                    <div class="status-display" id="autopilot-status" style="margin-top:10px;">
+                        <span class="status-indicator status-off"></span>
+                        <strong>자율주행:</strong> <span id="autopilot-status-text">비활성화</span>
+                    </div>
+                    <p style="text-align:center; color:#666; font-size:0.9em; margin-top:6px;">
+                        광류 기반 반응형 주행. 주변 장애물 회피하며 전진합니다.
+                    </p>
+                </div>
+
                 <!-- 🔧 간소화된 오디오 제어 -->
                 <div class="control-section">
                     <h3>🎵 음성 채널 연동</h3>
@@ -403,6 +426,74 @@
             statusText.textContent = text;
         }
 
+        // 🧭 자율주행(광류) 제어 함수
+        function updateAutopilotStatus(status, text) {
+            const indicator = document.querySelector('#autopilot-status .status-indicator');
+            const statusText = document.getElementById('autopilot-status-text');
+            indicator.className = 'status-indicator';
+            if (status === 'on') {
+                indicator.classList.add('status-on');
+            } else if (status === 'scanning') { // 사용하지 않지만 통일성 유지
+                indicator.classList.add('status-scanning');
+            } else {
+                indicator.classList.add('status-off');
+            }
+            statusText.textContent = text;
+        }
+
+        function startAutopilot() {
+            const baseSpeed = parseFloat(document.getElementById('ap-base-speed').value || '0.12');
+            const yawKp = parseFloat(document.getElementById('ap-yaw-kp').value || '1.0');
+            fetch('/autopilot/flow/start', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ base_speed: baseSpeed, yaw_kp: yawKp })
+            })
+            .then(r => r.json())
+            .then(data => {
+                if (data.ok && data.running) {
+                    addLog(`🧭 자율주행 시작: base_speed=${baseSpeed.toFixed(2)}, yaw_kp=${yawKp.toFixed(1)}`);
+                    updateAutopilotStatus('on', '활성화');
+                } else {
+                    addLog('❌ 자율주행 시작 실패');
+                    updateAutopilotStatus('off', '비활성화');
+                }
+            })
+            .catch(err => {
+                addLog('❌ 자율주행 시작 오류: ' + err);
+                updateAutopilotStatus('off', '오류');
+            });
+        }
+
+        function stopAutopilot() {
+            fetch('/autopilot/flow/stop', { method: 'POST' })
+            .then(r => r.json())
+            .then(data => {
+                addLog('🛑 자율주행 중지');
+                updateAutopilotStatus('off', '비활성화');
+            })
+            .catch(err => {
+                addLog('❌ 자율주행 중지 오류: ' + err);
+            });
+        }
+
+        function checkAutopilotStatus() {
+            fetch('/autopilot/flow/status')
+            .then(r => r.json())
+            .then(data => {
+                if (data.ok && data.running) {
+                    updateAutopilotStatus('on', '활성화');
+                    addLog('📊 자율주행 상태: ON');
+                } else {
+                    updateAutopilotStatus('off', '비활성화');
+                    addLog('📊 자율주행 상태: OFF');
+                }
+            })
+            .catch(err => {
+                addLog('❌ 자율주행 상태 확인 오류: ' + err);
+            });
+        }
+
         function checkVoiceStatus() {
             fetch('/voice_status')
             .then(response => response.json())
@@ -465,6 +556,9 @@
             document.getElementById('slam-btn').style.display = 'inline-block';
             document.getElementById('exit-btn').style.display = 'none';
             
+            // 🧭 안전: 자율주행 중지
+            try { stopAutopilot(); } catch(e) {}
+
             stopSending();
             stopStatusMonitoring();
             
@@ -612,6 +706,8 @@
                 
                 // 🆕 음성 상태 확인 추가
                 checkVoiceStatus();
+                // 🧭 자율주행 상태 확인 추가
+                checkAutopilotStatus();
                 
             }, 3000); // 3초마다 상태 확인
         }

@@ -5,6 +5,7 @@ from multiprocessing import Queue
 from webrtc_producer import start_webrtc, send_command, ensure_normal_mode_once
 import threading
 from ultralytics import YOLO
+from autopilot_flow import OpticalFlowNavigator
 import logging
 import json
 import os
@@ -46,6 +47,72 @@ if ARUCO_AVAILABLE:
 
 # WebRTC 프레임 수신 시작
 start_webrtc(frame_queue, command_queue)
+
+# === 자율주행(광류) 통합 ===
+# 최신 프레임 가져오기(큐 지연 최소화)
+def _get_latest_frame(q: Queue):
+    frame = None
+    try:
+        while True:
+            frame = q.get_nowait()
+    except Exception:
+        pass
+    return frame
+
+# webrtc_producer 포맷에 맞춘 이동 어댑터
+def _move_adapter(vx: float, yaw: float):
+    # 안전 클램프
+    vx = float(max(-0.5, min(0.5, vx)))
+    yaw = float(max(-1.0, min(1.0, yaw)))
+    try:
+        send_command(command_queue, ('joystick', vx, yaw))
+    except Exception as e:
+        print(f"move_adapter error: {e}")
+
+navigator_flow = None
+
+@app.route('/autopilot/flow/start', methods=['POST'])
+def autopilot_flow_start():
+    global navigator_flow
+    data = request.get_json(silent=True) or {}
+
+    # 주행 전 자세 확보(선택)
+    try:
+        ensure_normal_mode_once()
+        send_command(command_queue, "standup")
+    except Exception:
+        pass
+
+    if navigator_flow and navigator_flow.is_running():
+        navigator_flow.stop()
+
+    def get_frame():
+        return _get_latest_frame(frame_queue)
+
+    params = {k: data[k] for k in [
+        "fps","base_speed","max_speed","yaw_kp","front_slow_k","stop_thresh","slow_thresh","dead_flow"
+    ] if k in data}
+
+    navigator_flow = OpticalFlowNavigator(get_frame=get_frame, move=_move_adapter, **params)
+    navigator_flow.start()
+    return jsonify({"ok": True, "running": True, "mode": "flow", "params": params})
+
+@app.route('/autopilot/flow/stop', methods=['POST'])
+def autopilot_flow_stop():
+    global navigator_flow
+    if navigator_flow and navigator_flow.is_running():
+        navigator_flow.stop()
+        try:
+            send_command(command_queue, ('joystick', 0.0, 0.0))
+        except Exception:
+            pass
+        return jsonify({"ok": True, "running": False})
+    return jsonify({"ok": True, "running": False, "note": "not running"})
+
+@app.route('/autopilot/flow/status')
+def autopilot_flow_status():
+    running = bool(navigator_flow and navigator_flow.is_running())
+    return jsonify({"ok": True, "running": running, "mode": ("flow" if running else None)})
 
 # 🔥 Fire 감지 추적 변수들
 fire_detection_start_time = None
